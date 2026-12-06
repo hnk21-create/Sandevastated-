@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Eco de movimiento</title>
+<style>
+:root{--bg:#0b0d10;--fg:#f2f4f7;--ac:#35e08a;--pn:rgba(20,24,30,.82);box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden;overscroll-behavior:none;-webkit-user-select:none;user-select:none}
+canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+#ui{position:absolute;left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom,0px));background:var(--pn);border-radius:14px;padding:10px 12px;display:none;gap:10px;flex-wrap:wrap;align-items:center}
+#ui label{display:flex;flex-direction:column;gap:2px;flex:1;min-width:110px}
+button{background:var(--ac);color:#04140b;border:0;border-radius:10px;padding:9px 14px;font-weight:600;font-size:14px}
+button.s{background:#2a313b;color:var(--fg)}
+#start{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:24px}
+#msg{opacity:.75;font-size:14px;max-width:320px}
+#hint{position:absolute;top:calc(10px + env(safe-area-inset-top,0px));left:0;right:0;text-align:center;font-size:13px;opacity:.8;pointer-events:none;text-shadow:0 1px 3px #000}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hint"></div>
+<div id="start">
+  <h2 style="margin:0">Eco de movimiento</h2>
+  <div id="msg">Dibuja un rectángulo sobre tu cámara y todo lo que se mueva dentro deja una estela de colores.</div>
+  <button id="go">Permitir acceso a la cámara</button>
+  <a id="ext" target="_blank" rel="noopener" style="display:none;color:var(--ac);font-size:14px">Abrir en una pestaña nueva</a>
+  <label style="background:#2a313b;color:var(--fg);border-radius:10px;padding:11px 16px;font-weight:600;font-size:15px;display:inline-block">Grabar o elegir un video<input id="vf" type="file" accept="video/*" style="display:none"></label>
+</div>
+<div id="ui">
+  <label>Capas <input id="n" type="range" min="3" max="24" value="12"></label>
+  <label>Retraso <input id="d" type="range" min="30" max="250" value="90"></label>
+  <label>Color <input id="h" type="range" min="10" max="60" value="28"></label>
+  <button class="s" id="clr">Quitar caja</button>
+  <button class="s" id="flip">Cambiar cámara</button>
+</div>
+<script>
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+const vid=document.createElement('video');vid.playsInline=true;vid.muted=true;
+const $=id=>document.getElementById(id);
+let box=null,drag=null,ring=[],ptr=0,last=0,facing='user',stream=null,mirror=true,looping=false;
+function fit(){const r=devicePixelRatio||1;cv.width=innerWidth*r;cv.height=innerHeight*r}
+addEventListener('resize',fit);fit();
+async function cam(){
+  try{
+    if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){$('msg').textContent='Este navegador no permite la cámara en vivo aquí. Usa «Grabar o elegir un video».';return}
+    if(stream)stream.getTracks().forEach(t=>t.stop());
+    vid.removeAttribute('src');
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1280}},audio:false});
+    vid.srcObject=stream;await vid.play();
+    mirror=facing==='user';
+    $('start').style.display='none';$('ui').style.display='flex';
+    $('hint').textContent='Arrastra el dedo o el mouse para dibujar la caja';
+    if(!looping){looping=true;requestAnimationFrame(loop)}
+  }catch(e){
+    const m={NotAllowedError:'El permiso de cámara fue bloqueado. Si no viste ningún aviso, abre la página en una pestaña nueva y vuelve a tocar el botón.',NotFoundError:'No encontré ninguna cámara disponible.',NotReadableError:'La cámara está siendo usada por otra aplicación.'};
+    $('msg').textContent=m[e.name]||'No pude acceder a la cámara ('+e.name+').';
+    $('ext').href=location.href;$('ext').style.display='block';
+  }
+}
+$('go').onclick=cam;
+$('vf').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  if(stream)stream.getTracks().forEach(t=>t.stop());
+  stream={getTracks(){return[]}};
+  vid.srcObject=null;vid.src=URL.createObjectURL(f);vid.loop=true;mirror=false;ring=[];
+  try{await vid.play()}catch(_){ }
+  $('start').style.display='none';$('ui').style.display='flex';
+  $('hint').textContent='Arrastra el dedo sobre la imagen para dibujar la caja';
+  if(!looping){looping=true;requestAnimationFrame(loop)}
+};
+$('flip').onclick=()=>{facing=facing==='user'?'environment':'user';cam()};
+$('clr').onclick=()=>{box=null;ring=[]};
+function pos(e){const r=cv.getBoundingClientRect(),k=cv.width/r.width;return{x:(e.clientX-r.left)*k,y:(e.clientY-r.top)*k}}
+cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);drag=pos(e);box={x:drag.x,y:drag.y,w:1,h:1};ring=[];$('hint').textContent=''};
+cv.onpointermove=e=>{if(!drag)return;const p=pos(e);box={x:Math.min(drag.x,p.x),y:Math.min(drag.y,p.y),w:Math.abs(p.x-drag.x),h:Math.abs(p.y-drag.y)}};
+cv.onpointerup=()=>{drag=null;if(box&&(box.w<30||box.h<30))box=null};
+function drawVideo(){
+  const W=cv.width,H=cv.height,vw=vid.videoWidth,vh=vid.videoHeight;
+  if(!vw)return;
+  const s=Math.max(W/vw,H/vh),dw=vw*s,dh=vh*s,dx=(W-dw)/2,dy=(H-dh)/2;
+  ctx.save();
+  if(mirror){ctx.translate(W,0);ctx.scale(-1,1)}
+  ctx.drawImage(vid,dx,dy,dw,dh);
+  ctx.restore();
+}
+function loop(t){
+  if(!stream)return;
+  ctx.globalAlpha=1;ctx.filter='none';ctx.globalCompositeOperation='source-over';
+  drawVideo();
+  if(box&&box.w>=30&&box.h>=30){
+    const n=+$('n').value,gap=+$('d').value,hue=+$('h').value;
+    const bx=Math.round(box.x),by=Math.round(box.y),bw=Math.round(box.w),bh=Math.round(box.h);
+    if(t-last>gap){
+      last=t;
+      let c=ring[ptr%n];
+      if(!c){c=document.createElement('canvas');ring[ptr%n]=c}
+      c.width=bw;c.height=bh;
+      c.getContext('2d').drawImage(cv,bx,by,bw,bh,0,0,bw,bh);
+      ptr++;
+    }
+    ctx.save();
+    ctx.beginPath();ctx.rect(bx,by,bw,bh);ctx.clip();
+    ctx.fillStyle='rgba(0,70,30,.55)';ctx.fillRect(bx,by,bw,bh);
+    const len=Math.min(ring.length,n);
+    for(let i=0;i<len;i++){
+      const c=ring[(ptr-len+i+n*100)%n];
+      if(!c)continue;
+      const k=i/len;
+      ctx.filter=`hue-rotate(${i*hue}deg) saturate(2.4)`;
+      ctx.globalAlpha=.1+.22*k;
+      ctx.globalCompositeOperation='source-over';
+      const sc=1+(k-1)*.08;
+      ctx.drawImage(c,bx+bw*(1-sc)/2,by+bh*(1-sc)/2,bw*sc,bh*sc);
+    }
+    ctx.filter='none';ctx.globalCompositeOperation='source-over';ctx.globalAlpha=.55;
+    ctx.drawImage(cv,bx,by,bw,bh,bx,by,bw,bh);
+    ctx.restore();
+    ctx.globalAlpha=1;ctx.strokeStyle='#6dff9f';ctx.lineWidth=2*(devicePixelRatio||1);
+    ctx.strokeRect(bx,by,bw,bh);
+  }
+  requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>
