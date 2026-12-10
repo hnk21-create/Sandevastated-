@@ -22,15 +22,16 @@ button.s{background:#2a313b;color:#f2f4f7;padding:9px 12px;font-size:13px}
 <div id="hint"></div>
 <div id="start">
   <h2 style="margin:0">Eco de movimiento</h2>
-  <div id="msg">Levanta las dos manos como si formaras un marco. Dentro del marco, tu silueta deja estelas de colores.</div>
+  <div id="msg">Efecto Sandevistan: al moverte, tu silueta deja estelas de neón. Con «Solo caja» el efecto queda dentro de un marco, como en el video.</div>
   <button id="go">Permitir acceso a la cámara</button>
 </div>
 <div id="ui">
-  <label>Capas <input id="n" type="range" min="3" max="20" value="10"></label>
+  <label>Capas <input id="n" type="range" min="3" max="20" value="12"></label>
   <label>Retraso <input id="d" type="range" min="30" max="250" value="90"></label>
-  <label>Color <input id="h" type="range" min="10" max="70" value="35"></label>
+  <label>Color <input id="h" type="range" min="10" max="70" value="28"></label>
   <button class="s" id="flip">Cambiar cámara</button>
-  <button class="s" id="fix">Caja fija</button>
+  <button class="s" id="full">Solo caja</button>
+  <button class="s" id="pal">Colores: neón</button>
   <button class="s" id="inv">Invertir silueta</button>
 </div>
 <script type="module">
@@ -40,7 +41,7 @@ const cv=$('c'),ctx=cv.getContext('2d');
 const vid=document.createElement('video');vid.playsInline=true;vid.muted=true;
 const mk=()=>document.createElement('canvas');
 const mc=mk(),mx=mc.getContext('2d'),pc=mk(),px=pc.getContext('2d');
-let hand,seg,stream,facing='user',hbox=null,ring=[],ptr=0,lastTick=0,lastHands=0,lastT=-1,inv=false,fixed=false,maskOK=false,running=false,idata=null;
+let hand,seg,stream,facing='user',hbox=null,ring=[],ptr=0,lastTick=0,lastHands=0,lastT=-1,inv=false,fixed=true,full=true,neon=true,maskOK=false,running=false,idata=null;
 const BASE="https://storage.googleapis.com/mediapipe-models/";
 async function mkModel(fn){try{return await fn('GPU')}catch(e){return await fn('CPU')}}
 async function load(){
@@ -59,7 +60,7 @@ async function cam(){
     cv.style.transform=facing==='user'?'scaleX(-1)':'none';
     ring=[];hbox=null;
     $('start').style.display='none';$('ui').style.display='flex';
-    $('hint').textContent='Levanta las dos manos como un marco';
+    $('hint').textContent='Muévete rápido: tu silueta deja estelas neón';
     if(!running){running=true;requestAnimationFrame(loop)}
   }catch(e){
     $('msg').textContent=({NotAllowedError:'El permiso de cámara está bloqueado. Toca el candado junto a la dirección y permite la cámara.',NotFoundError:'No encontré ninguna cámara.'})[e.name]||('Error: '+(e.message||e.name));
@@ -67,7 +68,8 @@ async function cam(){
 }
 $('go').onclick=cam;
 $('flip').onclick=()=>{facing=facing==='user'?'environment':'user';cam()};
-$('fix').onclick=()=>{fixed=!fixed};
+$('full').onclick=()=>{full=!full;$('full').textContent=full?'Solo caja':'Pantalla completa'};
+$('pal').onclick=()=>{neon=!neon;$('pal').textContent=neon?'Colores: neón':'Colores: arcoíris'};
 $('inv').onclick=()=>{inv=!inv};
 function buildMask(m){
   const w=m.width,h=m.height,a=m.getAsUint8Array();
@@ -77,6 +79,10 @@ function buildMask(m){
   mx.putImageData(idata,0,0);maskOK=true;
 }
 const bnd=l=>{let a=1,b=0,c=1,d=0;for(const p of l){a=Math.min(a,p.x);b=Math.max(b,p.x);c=Math.min(c,p.y);d=Math.max(d,p.y)}return{minx:a,maxx:b,miny:c,maxy:d,cx:(a+b)/2}};
+const OFF=[[-1,0],[1,0],[0,-1],[0,1],[-1,-1],[1,1],[-1,1],[1,-1]];
+const tt=mk();
+const PAL=[[24,242,255],[61,123,255],[193,59,255],[255,43,214],[255,79,122],[255,212,0]];
+function pcol(t){t=(((t%1)+1)%1)*(PAL.length-1);const i=Math.floor(t),f=t-i,a=PAL[i],b=PAL[Math.min(i+1,PAL.length-1)];return 'rgb('+a.map((v,k)=>Math.round(v+(b[k]-v)*f)).join(',')+')'}
 function loop(){
   requestAnimationFrame(loop);
   if(!stream||vid.readyState<2)return;
@@ -92,37 +98,48 @@ function loop(){
         if(!hbox)hbox={...t};else for(const k in t)hbox[k]+=(t[k]-hbox[k])*.45;
         lastHands=ts;
       }else if(ts-lastHands>400)hbox=null;
-      seg.segmentForVideo(vid,ts,r=>buildMask(r.categoryMask));
     }catch(e){}
+    try{seg.segmentForVideo(vid,ts,r=>buildMask(r.categoryMask))}catch(e){}
   }
   ctx.drawImage(vid,0,0,W,H);
   let B=null;
-  if(hbox)B={x:hbox.x0,y:hbox.y0,w:hbox.x1-hbox.x0,h:hbox.y1-hbox.y0};
-  else if(fixed)B={x:W*.2,y:H*.2,w:W*.6,h:H*.6};
+  if(full)B={x:0,y:0,w:W,h:H};
+  else if(hbox)B={x:hbox.x0,y:hbox.y0,w:hbox.x1-hbox.x0,h:hbox.y1-hbox.y0};
+  else if(fixed)B={x:W*.1,y:H*.08,w:W*.8,h:H*.84};
   if(!B||B.w<20||B.h<20||!maskOK)return;
-  const n=+$('n').value,gap=+$('d').value,hu=+$('h').value;
+  const n=+$('n').value,gap=+$('d').value,hu=+$('h').value,shift=ts*.09;
   if(ts-lastTick>gap){
     lastTick=ts;
-    const s=ring[ptr%n]||(ring[ptr%n]=mk());
-    s.width=mc.width;s.height=mc.height;
-    const g=s.getContext('2d');
-    g.fillStyle='hsl('+((ptr*hu+190)%360)+',85%,55%)';g.fillRect(0,0,s.width,s.height);
-    g.globalCompositeOperation='destination-in';g.drawImage(mc,0,0);
+    const slot=ring[ptr%n]||(ring[ptr%n]={mk:mk(),ol:mk()});
+    const w=mc.width,h=mc.height;
+    slot.mk.width=w;slot.mk.height=h;slot.ol.width=w;slot.ol.height=h;
+    slot.mk.getContext('2d').drawImage(mc,0,0);
+    const g=slot.ol.getContext('2d'),r=Math.max(2,Math.round(w/180));
+    for(const [dx,dy] of OFF)g.drawImage(mc,dx*r,dy*r);
+    g.globalCompositeOperation='source-in';g.fillStyle='#1c1618';g.fillRect(0,0,w,h);
     ptr++;
   }
   pc.width=W;pc.height=H;
-  px.drawImage(vid,0,0,W,H);px.globalCompositeOperation='destination-in';px.drawImage(mc,0,0,W,H);px.globalCompositeOperation='source-over';
+  px.drawImage(vid,0,0,W,H);px.globalCompositeOperation='destination-in';px.drawImage(mc,0,0,W,H);
   ctx.save();ctx.beginPath();ctx.rect(B.x,B.y,B.w,B.h);ctx.clip();
-  ctx.fillStyle='#0a8a3c';ctx.fillRect(B.x,B.y,B.w,B.h);
+  const gr=ctx.createLinearGradient(0,B.y,0,B.y+B.h);gr.addColorStop(0,'#16a559');gr.addColorStop(1,'#067a30');
+  if(full){ctx.fillStyle='rgba(10,0,28,.66)'}else ctx.fillStyle=gr;
+  ctx.fillRect(B.x,B.y,B.w,B.h);
   const len=Math.min(ring.length,n);
   for(let i=0;i<len;i++){
-    const c=ring[((ptr-len+i)%n+n)%n];if(!c)continue;
-    ctx.globalAlpha=.4+.5*(i+1)/len;
-    ctx.drawImage(c,0,0,W,H);
+    const s=ring[((ptr-len+i)%n+n)%n];if(!s)continue;
+    ctx.globalAlpha=.92;ctx.drawImage(s.ol,0,0,W,H);
+    tt.width=s.mk.width;tt.height=s.mk.height;
+    const tg=tt.getContext('2d');
+    const col=neon?pcol((i+1)/len*(hu/28)*.9+ts*.00015):'hsl('+((200+i*hu+shift)%360)+',85%,58%)';
+    tg.fillStyle=col;tg.fillRect(0,0,tt.width,tt.height);
+    tg.globalCompositeOperation='destination-in';tg.drawImage(s.mk,0,0);
+    if(neon){ctx.shadowColor=col;ctx.shadowBlur=14}
+    ctx.drawImage(tt,0,0,W,H);ctx.shadowBlur=0;
   }
   ctx.globalAlpha=1;ctx.drawImage(pc,0,0);
   ctx.restore();
-  ctx.strokeStyle='#6dff9f';ctx.lineWidth=2;ctx.strokeRect(B.x,B.y,B.w,B.h);
+  if(!full){ctx.strokeStyle='#6dff9f';ctx.lineWidth=2;ctx.strokeRect(B.x,B.y,B.w,B.h)}
 }
 </script>
 </body>
